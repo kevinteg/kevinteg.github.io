@@ -1,2 +1,4 @@
 _site/
 .DS_Store
+# session notes stay out of git
+history/sittings/

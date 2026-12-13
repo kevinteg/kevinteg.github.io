@@ -1,6 +1,14 @@
-.PHONY: all resume writing pages assets clean serve
+.PHONY: all check resume writing pages assets clean serve
 
 all: assets pages resume writing
+
+# Before a push to main, which deploys: build from nothing, then read the output and
+# look for anything private (tools/check_site.py). It runs on the owner's Mac only.
+check:
+	/usr/bin/python3 -B tools/test_check_site.py
+	$(MAKE) clean
+	$(MAKE) all
+	/usr/bin/python3 -B tools/check_site.py
 
 # Copy static assets
 assets:
