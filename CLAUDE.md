@@ -1,14 +1,15 @@
 # CLAUDE.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
-
 ## Project Overview
 
 Pandoc-based personal website deployed to GitHub Pages. Features a resume page with Typst PDF generation and a writing section for blog posts.
 
+**This repo is public.** Nothing private goes in it: no household name, host or address. A push to main deploys; run `make check` first.
+
 ## Development Commands
 
 ```bash
+make check      # Build from nothing, then look for dead links and private text
 make all        # Build entire site to _site/
 make serve      # Clean, build, and serve locally at http://localhost:8000
 make clean      # Remove _site/ directory
@@ -34,38 +35,9 @@ make assets     # Copy CSS to _site/
 
 ## Local Development Workflow
 
-To preview changes locally with proper CSS and asset loading:
-
-```bash
-# Option 1: Use make serve (rebuilds and starts server)
-make serve
-# Then open http://localhost:8000
-
-# Option 2: Manual (if server already running)
-make all
-# Refresh browser at http://localhost:8000
-
-# Option 3: Start server in background
-cd _site && python3 -m http.server 8000 &
-```
+`make serve` rebuilds and serves at http://localhost:8000.
 
 **Important**: Don't open `_site/index.html` directly via `file://` — absolute paths like `/css/main.css` won't resolve. Always use a local server.
-
-## Interactive Editing Approach
-
-For content like the resume, use an iterative conversation:
-
-1. **Provide raw content** — dump work history, accomplishments, details
-2. **Let Claude draft** — get an initial structure and wording
-3. **Refine interactively** — give specific feedback like:
-   - "Change X to Y"
-   - "Remove this section"
-   - "This is unclear, try rewording"
-   - "Make this more concise"
-4. **Build and preview** — `make resume && open _site/resume/resume.pdf`
-5. **Repeat** — keep tweaking until satisfied
-
-This works well for resumes, bios, and any content where tone and wording matter. Focus on *what* to say; let Claude handle formatting, Typst syntax, CSS, etc.
 
 ## Pandoc + HTML Notes
 
