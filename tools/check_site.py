@@ -10,7 +10,7 @@ Leaks: the files git would publish, the built pages and the text of the resume P
 read for an address, a phone number, a private network address, a vehicle number, an
 email other than the public one, and the household's own names and hosts. This repo is
 public, so those names and hosts are NOT written here: they are read at run time from
-the private checkout beside it. Without that checkout the check fails, because a leak
+the two private checkouts beside it. Without them the check fails, because a leak
 check with nothing to look for passes everything. A finding names the place and the
 rule, never the text.
 
@@ -26,9 +26,9 @@ from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parent.parent
 SITE = ROOT / "_site"
-PRIVATE = Path(os.environ.get("PRIVATE_LISTS", ROOT.parent / "site-common"))
-ROSTER = "sites.yaml"
-PEOPLE = "shared/mkdocs/glass-principals.js"
+PRIVATE = Path(os.environ.get("PRIVATE_LISTS", ROOT.parent))
+ROSTER = "sites-hq/sites.yaml"
+PEOPLE = "site-common/shared/mkdocs/glass-principals.js"
 PAGES = ("index.html", "resume/index.html", "resume/resume.pdf", "writing/index.html",
          "css/main.css", "favicon.png")
 PUBLIC_NAME = "kevin"

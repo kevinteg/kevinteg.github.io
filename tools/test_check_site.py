@@ -17,7 +17,8 @@ OTHER = "b@" + "example.org"
 
 def lists(folder, roster="  domain: attic.example.org\n  domain: %s\n" % SHED,
           people='"%s": "kevin",\n"%s": "zebedee"\n' % (c.PUBLIC_EMAIL, OTHER)):
-    (folder / "shared/mkdocs").mkdir(parents=True)
+    for name in (c.ROSTER, c.PEOPLE):
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
     (folder / c.ROSTER).write_text(roster)
     (folder / c.PEOPLE).write_text(people)
     return folder
