@@ -1,4 +1,4 @@
-.PHONY: all check resume writing pages assets clean serve
+.PHONY: all check install-hooks resume writing pages assets clean serve
 
 all: assets pages resume writing
 
@@ -9,6 +9,10 @@ check:
 	$(MAKE) clean
 	$(MAKE) all
 	/usr/bin/python3 -B tools/check_site.py
+
+# The pre-push hook, a copy and never a link: make check fails without it.
+install-hooks:
+	install -m 755 tools/pre-push "$$(git rev-parse --git-path hooks)/pre-push"
 
 # Copy static assets
 assets:

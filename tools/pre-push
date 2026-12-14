@@ -1,0 +1,8 @@
+#!/bin/sh
+# pre-push: read what this push would publish for private text (tools/check_site.py --push).
+# `make install-hooks` copies this file to the repo's hooks folder; `make check` fails
+# while that copy is missing or differs. It fails closed: no scan, no push.
+top=$(git rev-parse --show-toplevel) && cd "$top" || exit 1
+/usr/bin/python3 -B tools/check_site.py --push && exit 0
+echo "pre-push: refused, nothing was pushed" >&2
+exit 1

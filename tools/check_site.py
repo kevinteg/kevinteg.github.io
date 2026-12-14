@@ -1,7 +1,9 @@
 #!/usr/bin/python3
 """check_site.py: is the built site whole, and does this public repo hold anything private?
 
-    make check        builds _site/ from nothing, then runs this
+    make check                  builds _site/ from nothing, then runs this
+    check_site.py --push        the pre-push hook: every commit the push would publish
+    check_site.py --public      GitHub's build, before the deploy: _site/ alone
 
 Output: the pages are there and not empty, each has a title, and every link or file a
 page names inside the site exists.
@@ -14,12 +16,19 @@ the two private checkouts beside it. Without them the check fails, because a lea
 check with nothing to look for passes everything. A finding names the place and the
 rule, never the text.
 
+--public needs no private list, so it names none: an address on the web outside HOSTS,
+and every generic rule below, stops the deploy. It says where, and never what, since the
+log of a public repo is public.
+
 Standard library and, for the PDF, pdftotext. Exit 0 on pass.
 """
 import os
 import re
+import stat
 import subprocess
 import sys
+import zlib
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -35,6 +44,12 @@ PUBLIC_NAME = "kevin"
 PUBLIC_EMAIL = "kevin@tegtmeier.me"
 TEXT = {".md", ".html", ".css", ".typ", ".py", ".yml", ".yaml", ".js", ".json", ".txt", ".xml", ""}
 
+IMAGE = {".png", ".jpg", ".jpeg", ".gif", ".ico", ".webp"}
+# The hosts a page may link or load from. A new one is added here on purpose.
+HOSTS = {"fonts.googleapis.com", "kevinteg.github.io"}
+WEB = re.compile(r"(?:\b(?:https?|wss?|ftp):)?//[^\s\"'<>()\\]+", re.I)
+BOT_EMAILS = ["noreply@" + host for host in ("anthropic.com", "github.com")]
+
 EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
 RULES = [
     ("a private network address", re.compile(
@@ -44,6 +59,9 @@ RULES = [
     ("a street address", re.compile(
         r"\b\d{2,6} (?:(?:N|S|E|W|NE|NW|SE|SW)\.? )?(?:[A-Z][a-z]+ |\d+(?:st|nd|rd|th) ){1,3}"
         r"(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Pl|Place|Way|Blvd|Boulevard)\b")),
+    ("a path on the owner's Mac", re.compile(r"/Users/[A-Za-z]")),
+    ("an encrypted-secrets file", re.compile(r"\.sops\.[a-z]", re.I)),
+    ("an age key", re.compile(r"\bage1[0-9a-z]{20,}|AGE-SECRET-[K]EY-1", re.I)),
     ("a vehicle number", re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-HJ-NPR-Z0-9]{17}\b")),
 ]
 
@@ -129,8 +147,122 @@ def published_texts():
     yield "_site/resume/resume.pdf", run("pdftotext", "-layout", str(SITE / "resume/resume.pdf"), "-")
 
 
-def main():
-    found = output(SITE)
+def foreign(name, text):
+    """A finding for each line that names a web address outside HOSTS; never the address."""
+    out = []
+    for n, line in enumerate(unescape(text).splitlines(), 1):
+        for url in WEB.findall(line):
+            try:
+                host = urlsplit(url).hostname
+            except ValueError:
+                host = None
+            if host not in HOSTS and (host is None or "." in host or ":" in url[:6]):
+                out.append("%s:%d: a web address whose host is not in HOSTS" % (name, n))
+                break
+    return out
+
+
+def pdf_links(data):
+    """The link targets inside a PDF, from its plain and its deflated streams."""
+    parts = [data]
+    for m in re.finditer(rb"stream\r?\n(.*?)endstream", data, re.S):
+        try:
+            parts.append(zlib.decompressobj().decompress(m.group(1)))
+        except zlib.error:
+            pass
+    return "\n".join(u.decode("latin-1") for p in parts for u in re.findall(rb"/URI\s*\((.*?)\)", p, re.S))
+
+
+def public(site):
+    """What must not be deployed, found with no private list."""
+    found = output(site)
+    for path in sorted(p for p in site.rglob("*") if p.is_file()):
+        rel = "_site/" + path.relative_to(site).as_posix()
+        if path.suffix.lower() in TEXT:
+            text = path.read_text(encoding="utf-8", errors="replace")
+        elif path.suffix.lower() == ".pdf":
+            text = run("pdftotext", "-layout", str(path), "-") + "\n" + pdf_links(path.read_bytes())
+        elif path.suffix.lower() in IMAGE:
+            continue
+        else:
+            found.append("%s: a file type this check cannot read" % rel)
+            continue
+        found += leaks(rel, text, RULES) + foreign(rel, text)
+    return found
+
+
+def pushed(refs, rules):
+    """Findings in every commit the refs (git's pre-push lines) would publish, its message,
+    its author and each file it changes; a commit already on a remote is not read again."""
+    found, seen = [], set()
+    for line in refs:
+        _, sha, _, _ = line.split()
+        if not sha.strip("0"):
+            continue  # a deletion publishes nothing
+        if run("git", "cat-file", "-t", sha).strip() == "tag":
+            found += leaks("tag %s" % sha[:9], drop_bots(run("git", "cat-file", "tag", sha)), rules)
+        for c in run("git", "rev-list", sha, "--not", "--remotes").split():
+            if c in seen:
+                continue
+            seen.add(c)
+            found += leaks("commit %s, its message" % c[:9],
+                           drop_bots(run("git", "show", "-s", "--format=%an %ae%n%cn %ce%n%B", c)), rules)
+            names = run("git", "diff-tree", "-r", "-m", "--root", "--no-commit-id", "--name-only",
+                        "--diff-filter=d", "-z", c).split("\0")
+            for rel in sorted({n for n in names if n}):
+                where, kind = "%s %s" % (c[:9], rel), Path(rel).suffix.lower()
+                found += leaks(where, rel, rules)
+                if kind in TEXT:
+                    blob = subprocess.run(["git", "show", "%s:%s" % (c, rel)], cwd=str(ROOT), check=True,
+                                          stdout=subprocess.PIPE).stdout
+                    found += leaks(where, blob.decode("utf-8", "replace"), rules)
+                elif kind not in IMAGE:
+                    found.append("%s: a file type this check cannot read" % where)
+    return found
+
+
+def drop_bots(text):
+    for email in BOT_EMAILS:
+        text = text.replace(email, "")
+    return text
+
+
+def hook_state(source, hook):
+    """None when the installed hook is the repo's own, a plain file that can run."""
+    try:
+        mode = hook.lstat().st_mode
+    except OSError:
+        return "the pre-push hook is not installed"
+    if not stat.S_ISREG(mode):
+        return "the pre-push hook is not a regular file"
+    if not mode & stat.S_IXUSR:
+        return "the pre-push hook cannot run"
+    if hook.read_bytes() != source.read_bytes():
+        return "the pre-push hook is out of date"
+    return None
+
+
+def report(found, good):
+    for line in found:
+        print("check: " + line)
+    print("check: FAIL, %d finding(s)" % len(found) if found else "check: " + good)
+    return 1 if found else 0
+
+
+def main(args):
+    if args == ["--public"]:
+        return report(public(SITE), "the site is whole, and every address on it is an allowed one")
+    if args == ["--push"]:
+        return report(pushed(sys.stdin.read().splitlines(), RULES + private_rules()), "nothing private is in this push")
+    if args:
+        print("usage: check_site.py [--push | --public]", file=sys.stderr)
+        return 2
+    found = public(SITE)
+    if not os.environ.get("GITHUB_ACTIONS"):
+        hook = ROOT / run("git", "rev-parse", "--git-path", "hooks/pre-push").strip()
+        state = hook_state(ROOT / "tools/pre-push", hook)
+        if state:
+            found.append(state + ": run make install-hooks")
     try:
         rules = RULES + private_rules()
     except (OSError, ValueError) as e:
@@ -140,11 +272,8 @@ def main():
         if not found:
             for name, text in published_texts():
                 found += leaks(name, text, rules)
-    for line in found:
-        print("check: " + line)
-    print("check: FAIL, %d finding(s)" % len(found) if found else "check: the site is whole and nothing private is in it")
-    return 1 if found else 0
+    return report(found, "the site is whole and nothing private is in it")
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

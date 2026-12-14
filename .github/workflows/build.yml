@@ -33,8 +33,14 @@ jobs:
           pandoc --version
           typst --version
 
+      - name: Install pdftotext
+        run: sudo apt-get update -q && sudo apt-get install -yq poppler-utils
+
       - name: Build site
         run: make all
+
+      - name: Stop on private text or an address that is not allowed
+        run: /usr/bin/python3 -B tools/check_site.py --public
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
